@@ -48,6 +48,26 @@ The temporary user middleware associates requests with a single development user
 
 Validation and malformed ID errors return status 400; missing documents and unknown endpoints return 404; unexpected server errors return 500.
 
+## Screenshots
+
+Requests sent to the running API and the JSON it returns.
+
+**Creating a user:** the schema validates the name and avatar URL.
+
+![POST /users creates a user](screenshots/create-user.png)
+
+**Creating a clothing item:** the server sets the owner from `req.user`, an empty likes list and the creation date.
+
+![POST /items creates a clothing item](screenshots/create-item.png)
+
+**Liking an item twice:** `$addToSet` keeps the user in the likes list only once.
+
+![PUT /items/:itemId/likes does not add duplicates](screenshots/likes.png)
+
+**Error handling:** a malformed ID returns 400 with a JSON message instead of crashing.
+
+![GET /users/not-a-real-id returns 400](screenshots/invalid-id.png)
+
 ## Checks
 
 - `npm run lint` checks code style, and `npx prettier --check .` checks formatting.
