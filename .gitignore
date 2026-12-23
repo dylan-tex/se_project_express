@@ -1,0 +1,18 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Dependencies and npm cache
+node_modules
+.npm
+
+# System files and IDE settings
+.DS_Store
+.idea
+.vscode
+.env
+coverage
+
+# Local database runtime and files
+/.local-mongodb/
