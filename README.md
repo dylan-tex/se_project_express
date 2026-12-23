@@ -2,6 +2,10 @@
 
 A REST API for the WTWR weather-based clothing application. This is the Sprint 12 backend: it stores users, clothing items, and likes in MongoDB and provides JSON endpoints for the React frontend.
 
+## Video walkthrough
+
+[Watch the walkthrough on Loom](https://www.loom.com/share/cbe183c958d14bb7a470867a6b3e6801): a short narrated demo of every endpoint, including the 400 and 404 error cases.
+
 ## Technologies
 
 - Node.js and Express 4
