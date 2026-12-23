@@ -7,7 +7,7 @@ A REST API for the WTWR weather-based clothing application. This is the Sprint 1
 - Node.js and Express 4
 - MongoDB and Mongoose 8
 - Validator for URL validation
-- ESLint with Airbnb Base, and Nodemon for development
+- ESLint with Airbnb Base, Prettier for formatting, and Nodemon for development
 
 ## Setup
 
@@ -31,16 +31,16 @@ The API listens on `http://localhost:3001` by default and connects to `mongodb:/
 
 ## Endpoints
 
-| Method | Path | Description |
-| --- | --- | --- |
-| GET | /users | List users |
-| GET | /users/:userId | Get a user by ID |
-| POST | /users | Create a user |
-| GET | /items | List clothing items |
-| POST | /items | Create a clothing item |
-| DELETE | /items/:itemId | Delete a clothing item |
-| PUT | /items/:itemId/likes | Like an item |
-| DELETE | /items/:itemId/likes | Unlike an item |
+| Method | Path                 | Description            |
+| ------ | -------------------- | ---------------------- |
+| GET    | /users               | List users             |
+| GET    | /users/:userId       | Get a user by ID       |
+| POST   | /users               | Create a user          |
+| GET    | /items               | List clothing items    |
+| POST   | /items               | Create a clothing item |
+| DELETE | /items/:itemId       | Delete a clothing item |
+| PUT    | /items/:itemId/likes | Like an item           |
+| DELETE | /items/:itemId/likes | Unlike an item         |
 
 Create users with a JSON body containing `name` and `avatar`. Create clothing items with `name`, `weather` (hot, warm, or cold), and `imageUrl`. The server sets the owner's ID, creation time, and initial empty likes array. Repeated likes never create duplicate entries.
 
@@ -50,10 +50,9 @@ Validation and malformed ID errors return status 400; missing documents and unkn
 
 ## Checks
 
-- `npm run lint` checks project formatting and style.
+- `npm run lint` checks code style, and `npx prettier --check .` checks formatting.
 - `npm test` runs schema validation tests without connecting to a database.
 - `npm run test:integration` starts an isolated temporary test database and HTTP server, checks every API route, validation, missing/invalid IDs, duplicate likes, and JSON errors, then removes only the test database.
 - TripleTen's official GitHub Actions configuration is preserved. The project also uses the official Sprint 12 Postman test collection.
 
 Keep `sprint.txt` set to `12` for this project.
-

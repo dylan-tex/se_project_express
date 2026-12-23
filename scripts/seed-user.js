@@ -6,8 +6,13 @@ async function seed() {
     await mongoose.connect('mongodb://127.0.0.1:27017/wtwr_db');
     const user = await User.findByIdAndUpdate(
       '5d8b8592978f8bd833ca8133',
-      { $setOnInsert: { name: 'Test User', avatar: 'https://example.com/avatar.png' } },
-      { upsert: true, new: true, runValidators: true },
+      {
+        $setOnInsert: {
+          name: 'Test User',
+          avatar: 'https://example.com/avatar.png',
+        },
+      },
+      { upsert: true, new: true, runValidators: true }
     );
     console.info('Development user ready:', user._id.toString());
   } catch (err) {

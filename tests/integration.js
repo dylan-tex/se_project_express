@@ -43,8 +43,10 @@ after(async () => {
     });
   }
   // Only the uniquely named database created by this test is removed.
-  if (mongoose.connection.readyState === 1
-      && mongoose.connection.name === databaseName) {
+  if (
+    mongoose.connection.readyState === 1 &&
+    mongoose.connection.name === databaseName
+  ) {
     await mongoose.connection.dropDatabase();
   }
   await mongoose.disconnect();
@@ -69,14 +71,20 @@ test('users: create, list and retrieve an individual user', async () => {
 });
 
 test('users: malformed input and nonexistent resources', async () => {
-  const invalid = await request('POST', '/users', { name: 'X', avatar: 'invalid' });
+  const invalid = await request('POST', '/users', {
+    name: 'X',
+    avatar: 'invalid',
+  });
   assert.equal(invalid.status, 400);
   assert.equal(typeof invalid.body.message, 'string');
 
   const malformed = await request('GET', '/users/invalid-id');
   assert.equal(malformed.status, 400);
 
-  const absent = await request('GET', `/users/${new mongoose.Types.ObjectId()}`);
+  const absent = await request(
+    'GET',
+    `/users/${new mongoose.Types.ObjectId()}`
+  );
   assert.equal(absent.status, 404);
 });
 
@@ -102,15 +110,23 @@ test('items: create and list a validated clothing item', async () => {
 });
 
 test('items: weather, URL and name are validated', async () => {
-  const data = { name: 'Jacket', weather: 'rainy', imageUrl: 'https://example.com/jacket.png' };
+  const data = {
+    name: 'Jacket',
+    weather: 'rainy',
+    imageUrl: 'https://example.com/jacket.png',
+  };
   const invalidWeather = await request('POST', '/items', data);
   assert.equal(invalidWeather.status, 400);
   const invalidUrl = await request('POST', '/items', {
-    ...data, weather: 'cold', imageUrl: 'bad-url',
+    ...data,
+    weather: 'cold',
+    imageUrl: 'bad-url',
   });
   assert.equal(invalidUrl.status, 400);
   const invalidName = await request('POST', '/items', {
-    ...data, weather: 'hot', name: 'X',
+    ...data,
+    weather: 'hot',
+    name: 'X',
   });
   assert.equal(invalidName.status, 400);
 });
@@ -175,8 +191,12 @@ test('unrecognized endpoint and malformed JSON return JSON errors', async () => 
 });
 
 test('unexpected database errors produce a generic 500 response', async (t) => {
-  t.mock.method(User, 'find', () => Promise.reject(new Error('Unexpected database failure')));
+  t.mock.method(User, 'find', () =>
+    Promise.reject(new Error('Unexpected database failure'))
+  );
   const result = await request('GET', '/users');
   assert.equal(result.status, 500);
-  assert.deepEqual(result.body, { message: 'An error has occurred on the server.' });
+  assert.deepEqual(result.body, {
+    message: 'An error has occurred on the server.',
+  });
 });

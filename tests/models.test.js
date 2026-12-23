@@ -6,19 +6,21 @@ const ClothingItem = require('../models/clothingItem');
 
 const owner = new mongoose.Types.ObjectId();
 
-const makeUser = (overrides = {}) => new User({
-  name: 'Test User',
-  avatar: 'https://example.com/avatar.png',
-  ...overrides,
-});
+const makeUser = (overrides = {}) =>
+  new User({
+    name: 'Test User',
+    avatar: 'https://example.com/avatar.png',
+    ...overrides,
+  });
 
-const makeItem = (overrides = {}) => new ClothingItem({
-  name: 'Rain Jacket',
-  weather: 'warm',
-  imageUrl: 'https://example.com/jacket.png',
-  owner,
-  ...overrides,
-});
+const makeItem = (overrides = {}) =>
+  new ClothingItem({
+    name: 'Rain Jacket',
+    weather: 'warm',
+    imageUrl: 'https://example.com/jacket.png',
+    owner,
+    ...overrides,
+  });
 
 test('a valid user contains its name and avatar', () => {
   assert.equal(makeUser().validateSync(), undefined);
