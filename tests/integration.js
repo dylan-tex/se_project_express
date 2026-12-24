@@ -1,34 +1,62 @@
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
 const mongoose = require('mongoose');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 const app = require('../app');
 const User = require('../models/user');
 const ClothingItem = require('../models/clothingItem');
+const { JWT_SECRET } = require('../utils/config');
 
 const databaseName = `wtwr_test_${process.pid}_${Date.now()}`;
 let server;
 let baseUrl;
-let userId;
-let itemId;
 
-const request = async (method, path, data) => {
-  const response = await global.fetch(`${baseUrl}${path}`, {
+const request = async (method, path, data, token, authorization) => {
+  const response = await global.fetch(baseUrl + path, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(authorization ? { Authorization: authorization } : {}),
+    },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   });
   return { status: response.status, body: await response.json() };
 };
 
+const alice = {
+  name: 'Alice',
+  avatar: 'https://example.com/alice.png',
+  email: 'alice@example.com',
+  password: 'alice-test-password',
+};
+const bob = {
+  name: 'Bob',
+  avatar: 'https://example.com/bob.png',
+  email: 'bob@example.com',
+  password: 'bob-test-password',
+};
+let aliceId;
+let bobId;
+let aliceToken;
+let bobToken;
+let itemId;
+const itemData = {
+  name: 'Rain Jacket',
+  weather: 'warm',
+  imageUrl: 'https://example.com/jacket.png',
+};
+
 before(async () => {
-  await mongoose.connect(`mongodb://127.0.0.1:27017/${databaseName}`, {
-    serverSelectionTimeoutMS: 5000,
-  });
-  await User.create({
-    _id: '5d8b8592978f8bd833ca8133',
-    name: 'Test User',
-    avatar: 'https://example.com/avatar.png',
-  });
+  await mongoose.connect(
+    process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017',
+    {
+      dbName: databaseName,
+      serverSelectionTimeoutMS: 5000,
+    }
+  );
+  await User.init();
   await new Promise((resolve, reject) => {
     server = app.listen(0, '127.0.0.1', resolve);
     server.on('error', reject);
@@ -52,136 +80,331 @@ after(async () => {
   await mongoose.disconnect();
 });
 
-test('users: create, list and retrieve an individual user', async () => {
-  const created = await request('POST', '/users', {
-    name: 'Elise',
-    avatar: 'https://example.com/elise.png',
-  });
+test('signup creates two users, securely hashes passwords, and hides them', async () => {
+  const created = await request('POST', '/signup', alice);
   assert.equal(created.status, 201);
-  assert.equal(created.body.name, 'Elise');
-  userId = created.body._id;
+  assert.equal(created.body.email, alice.email);
+  assert.equal(created.body.name, alice.name);
+  assert.equal(created.body.password, undefined);
+  aliceId = created.body._id;
 
-  const list = await request('GET', '/users');
-  assert.equal(list.status, 200);
-  assert.ok(list.body.some((user) => user._id === userId));
+  const stored = await User.findById(aliceId).select('+password');
+  assert.notEqual(stored.password, alice.password);
+  assert.equal(await bcrypt.compare(alice.password, stored.password), true);
+  assert.equal((await User.findById(aliceId)).password, undefined);
 
-  const detail = await request('GET', `/users/${userId}`);
-  assert.equal(detail.status, 200);
-  assert.equal(detail.body._id, userId);
+  const second = await request('POST', '/signup', bob);
+  assert.equal(second.status, 201);
+  assert.equal(second.body.password, undefined);
+  bobId = second.body._id;
+  assert.notEqual(aliceId, bobId);
 });
 
-test('users: malformed input and nonexistent resources', async () => {
-  const invalid = await request('POST', '/users', {
-    name: 'X',
-    avatar: 'invalid',
-  });
-  assert.equal(invalid.status, 400);
-  assert.equal(typeof invalid.body.message, 'string');
-
-  const malformed = await request('GET', '/users/invalid-id');
-  assert.equal(malformed.status, 400);
-
-  const absent = await request(
-    'GET',
-    `/users/${new mongoose.Types.ObjectId()}`
+test('signup rejects duplicate email and invalid or absent user data', async () => {
+  assert.equal((await request('POST', '/signup', alice)).status, 409);
+  const invalidCases = [
+    { email: 'invalid' },
+    { email: undefined },
+    { password: undefined },
+    { password: '' },
+    { password: 123 },
+    { password: 'a'.repeat(73) },
+    { name: 'X' },
+    { avatar: 'invalid' },
+    { name: undefined },
+    { avatar: undefined },
+  ];
+  await Promise.all(
+    invalidCases.map(async (override) => {
+      const result = await request('POST', '/signup', {
+        ...alice,
+        email: 'different@example.com',
+        ...override,
+      });
+      assert.equal(result.status, 400);
+      assert.equal(typeof result.body.message, 'string');
+    })
   );
-  assert.equal(absent.status, 404);
 });
 
-test('items: create and list a validated clothing item', async () => {
-  const created = await request('POST', '/items', {
-    name: 'Rain Jacket',
-    weather: 'warm',
-    imageUrl: 'https://example.com/jacket.png',
+test('signin authenticates both users and returns signed seven-day JWTs', async () => {
+  const signedIn = await request('POST', '/signin', {
+    email: alice.email,
+    password: alice.password,
   });
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual(Object.keys(signedIn.body), ['token']);
+  aliceToken = signedIn.body.token;
+  const payload = jwt.verify(aliceToken, JWT_SECRET);
+  assert.equal(payload._id, aliceId);
+  assert.equal(payload.exp - payload.iat, 7 * 24 * 60 * 60);
+
+  const second = await request('POST', '/signin', {
+    email: bob.email,
+    password: bob.password,
+  });
+  assert.equal(second.status, 200);
+  bobToken = second.body.token;
+  assert.equal(jwt.verify(bobToken, JWT_SECRET)._id, bobId);
+});
+
+test('signin returns 401 for wrong credentials and 400 for missing fields', async () => {
+  const wrong = await request('POST', '/signin', {
+    email: alice.email,
+    password: 'wrong',
+  });
+  const unknown = await request('POST', '/signin', {
+    email: 'unknown@example.com',
+    password: 'wrong',
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(unknown.status, 401);
+  assert.deepEqual(wrong.body, unknown.body);
+  assert.equal(
+    (await request('POST', '/signin', { email: alice.email })).status,
+    400
+  );
+  assert.equal(
+    (await request('POST', '/signin', { email: { $ne: null }, password: 'x' }))
+      .status,
+    400
+  );
+});
+
+test('items listing is public; protected endpoints require a valid Bearer JWT', async () => {
+  assert.equal((await request('GET', '/items')).status, 200);
+  const missingId = String(new mongoose.Types.ObjectId());
+  const protectedRoutes = [
+    ['GET', '/users/me'],
+    ['PATCH', '/users/me'],
+    ['POST', '/items'],
+    ['DELETE', `/items/${missingId}`],
+    ['PUT', `/items/${missingId}/likes`],
+    ['DELETE', `/items/${missingId}/likes`],
+  ];
+  await Promise.all(
+    protectedRoutes.map(async ([method, path]) => {
+      assert.equal((await request(method, path)).status, 401);
+    })
+  );
+
+  const expired = jwt.sign({ _id: aliceId }, JWT_SECRET, { expiresIn: -1 });
+  const invalidId = jwt.sign({ _id: 'not-an-id' }, JWT_SECRET);
+  const unsigned = jwt.sign({ _id: aliceId }, 'different-secret');
+  await Promise.all(
+    [expired, invalidId, unsigned, 'bogus'].map(async (token) => {
+      assert.equal(
+        (await request('GET', '/users/me', undefined, token)).status,
+        401
+      );
+    })
+  );
+  assert.equal(
+    (await request('GET', '/users/me', undefined, undefined, 'Basic invalid'))
+      .status,
+    401
+  );
+});
+
+test('current user returns only the authenticated account without password', async () => {
+  const me = await request('GET', '/users/me', undefined, aliceToken);
+  assert.equal(me.status, 200);
+  assert.equal(me.body._id, aliceId);
+  assert.equal(me.body.email, alice.email);
+  assert.equal(me.body.password, undefined);
+  const second = await request('GET', '/users/me', undefined, bobToken);
+  assert.equal(second.body._id, bobId);
+  assert.equal(second.body.password, undefined);
+});
+
+test('profile update validates fields and cannot modify email or password', async () => {
+  const updated = await request(
+    'PATCH',
+    '/users/me',
+    {
+      name: 'Alice Updated',
+      avatar: 'https://example.com/new-avatar.png',
+      email: 'hijacked@example.com',
+      password: 'changed',
+      _id: bobId,
+    },
+    aliceToken
+  );
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.name, 'Alice Updated');
+  assert.equal(updated.body.avatar, 'https://example.com/new-avatar.png');
+  assert.equal(updated.body.email, alice.email);
+  assert.equal(updated.body._id, aliceId);
+  assert.equal(updated.body.password, undefined);
+  const original = await User.findById(aliceId).select('+password');
+  assert.equal(await bcrypt.compare(alice.password, original.password), true);
+  assert.equal((await User.findById(bobId)).name, bob.name);
+  assert.equal(
+    (await request('PATCH', '/users/me', { name: 'X' }, aliceToken)).status,
+    400
+  );
+  assert.equal(
+    (await request('PATCH', '/users/me', { avatar: 'bad' }, aliceToken)).status,
+    400
+  );
+  assert.equal(
+    (await request('PATCH', '/users/me', {}, aliceToken)).status,
+    400
+  );
+});
+
+test('nonexistent current user returns 404 and removed Sprint 12 routes are unavailable', async () => {
+  const missingToken = jwt.sign(
+    { _id: String(new mongoose.Types.ObjectId()) },
+    JWT_SECRET
+  );
+  assert.equal(
+    (await request('GET', '/users/me', undefined, missingToken)).status,
+    404
+  );
+  assert.equal(
+    (await request('PATCH', '/users/me', { name: 'New Name' }, missingToken))
+      .status,
+    404
+  );
+  assert.equal(
+    (await request('GET', '/users', undefined, aliceToken)).status,
+    404
+  );
+  assert.equal(
+    (await request('POST', '/users', alice, aliceToken)).status,
+    404
+  );
+  assert.equal(
+    (await request('GET', `/users/${aliceId}`, undefined, aliceToken)).status,
+    404
+  );
+});
+
+test('items creation uses JWT owner, not a supplied ID, and listing is public', async () => {
+  const created = await request(
+    'POST',
+    '/items',
+    { ...itemData, owner: bobId },
+    aliceToken
+  );
   assert.equal(created.status, 201);
-  assert.equal(created.body.name, 'Rain Jacket');
-  assert.equal(created.body.owner, '5d8b8592978f8bd833ca8133');
+  assert.equal(created.body.owner, aliceId);
   assert.deepEqual(created.body.likes, []);
   assert.ok(created.body.createdAt);
   itemId = created.body._id;
-
-  const list = await request('GET', '/items');
-  assert.equal(list.status, 200);
-  assert.ok(list.body.some((item) => item._id === itemId));
-
-  const storedItem = await ClothingItem.findById(itemId);
-  assert.equal(storedItem.name, 'Rain Jacket');
+  const items = await request('GET', '/items');
+  assert.equal(items.status, 200);
+  assert.ok(items.body.some((item) => item._id === itemId));
 });
 
-test('items: weather, URL and name are validated', async () => {
-  const data = {
-    name: 'Jacket',
-    weather: 'rainy',
-    imageUrl: 'https://example.com/jacket.png',
-  };
-  const invalidWeather = await request('POST', '/items', data);
-  assert.equal(invalidWeather.status, 400);
-  const invalidUrl = await request('POST', '/items', {
-    ...data,
-    weather: 'cold',
-    imageUrl: 'bad-url',
-  });
-  assert.equal(invalidUrl.status, 400);
-  const invalidName = await request('POST', '/items', {
-    ...data,
-    weather: 'hot',
-    name: 'X',
-  });
-  assert.equal(invalidName.status, 400);
+test('item validation rejects invalid name, weather and URL', async () => {
+  await Promise.all(
+    [{ name: 'X' }, { weather: 'rainy' }, { imageUrl: 'invalid' }].map(
+      async (override) => {
+        assert.equal(
+          (
+            await request(
+              'POST',
+              '/items',
+              { ...itemData, ...override },
+              aliceToken
+            )
+          ).status,
+          400
+        );
+      }
+    )
+  );
 });
 
-test('likes: repeated PUT is idempotent and DELETE removes the like', async () => {
+test('likes are idempotent and each user can remove only their own like', async () => {
   const path = `/items/${itemId}/likes`;
-  const liked = await request('PUT', path);
-  assert.equal(liked.status, 200);
-  assert.deepEqual(liked.body.likes, ['5d8b8592978f8bd833ca8133']);
-
-  const likedAgain = await request('PUT', path);
-  assert.equal(likedAgain.status, 200);
-  assert.deepEqual(likedAgain.body.likes, liked.body.likes);
-
-  const unliked = await request('DELETE', path);
-  assert.equal(unliked.status, 200);
-  assert.deepEqual(unliked.body.likes, []);
-
-  const unlikedAgain = await request('DELETE', path);
-  assert.equal(unlikedAgain.status, 200);
-  assert.deepEqual(unlikedAgain.body.likes, []);
+  const first = await request('PUT', path, undefined, aliceToken);
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.likes, [aliceId]);
+  const repeated = await request('PUT', path, undefined, aliceToken);
+  assert.deepEqual(repeated.body.likes, [aliceId]);
+  const both = await request('PUT', path, undefined, bobToken);
+  assert.deepEqual(new Set(both.body.likes), new Set([aliceId, bobId]));
+  const removed = await request('DELETE', path, undefined, bobToken);
+  assert.deepEqual(removed.body.likes, [aliceId]);
+  const repeatedRemoval = await request('DELETE', path, undefined, bobToken);
+  assert.deepEqual(repeatedRemoval.body.likes, [aliceId]);
+  const empty = await request('DELETE', path, undefined, aliceToken);
+  assert.deepEqual(empty.body.likes, []);
 });
 
-test('items: delete and verify the document is no longer present', async () => {
-  const deleted = await request('DELETE', `/items/${itemId}`);
-  assert.equal(deleted.status, 200);
-  assert.equal(deleted.body._id, itemId);
+test('only the item owner can delete an item', async () => {
+  const path = `/items/${itemId}`;
+  assert.equal(
+    (await request('DELETE', path, undefined, bobToken)).status,
+    403
+  );
+  assert.ok(await ClothingItem.findById(itemId));
+  assert.equal(
+    (await request('DELETE', path, undefined, aliceToken)).status,
+    200
+  );
   assert.equal(await ClothingItem.findById(itemId), null);
-
-  const secondDelete = await request('DELETE', `/items/${itemId}`);
-  assert.equal(secondDelete.status, 404);
+  assert.equal(
+    (await request('DELETE', path, undefined, aliceToken)).status,
+    404
+  );
 });
 
-test('items: malformed and nonexistent ids produce appropriate status codes', async () => {
-  const absentId = String(new mongoose.Types.ObjectId());
-  const missingDelete = await request('DELETE', `/items/${absentId}`);
-  assert.equal(missingDelete.status, 404);
-  const missingLike = await request('PUT', `/items/${absentId}/likes`);
-  assert.equal(missingLike.status, 404);
-  const missingDislike = await request('DELETE', `/items/${absentId}/likes`);
-  assert.equal(missingDislike.status, 404);
-  const badDelete = await request('DELETE', '/items/bad-id');
-  assert.equal(badDelete.status, 400);
-  const badLike = await request('PUT', '/items/bad-id/likes');
-  assert.equal(badLike.status, 400);
-  const badDislike = await request('DELETE', '/items/bad-id/likes');
-  assert.equal(badDislike.status, 400);
+test('invalid or nonexistent item IDs return 400 and 404 respectively', async () => {
+  const missingId = String(new mongoose.Types.ObjectId());
+  const routes = [
+    ['DELETE', ''],
+    ['PUT', '/likes'],
+    ['DELETE', '/likes'],
+  ];
+  await Promise.all(
+    routes.map(async ([method, suffix]) => {
+      assert.equal(
+        (await request(method, `/items/bad-id${suffix}`, undefined, aliceToken))
+          .status,
+        400
+      );
+      assert.equal(
+        (
+          await request(
+            method,
+            `/items/${missingId}${suffix}`,
+            undefined,
+            aliceToken
+          )
+        ).status,
+        404
+      );
+    })
+  );
 });
 
-test('unrecognized endpoint and malformed JSON return JSON errors', async () => {
-  const result = await request('GET', '/not-a-route');
+test('CORS preflight works without authentication', async () => {
+  const result = await global.fetch(`${baseUrl}/items`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'http://localhost:3000',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'authorization,content-type',
+    },
+  });
+  assert.equal(result.status, 204);
+  assert.equal(result.headers.get('access-control-allow-origin'), '*');
+  assert.match(
+    result.headers.get('access-control-allow-headers'),
+    /authorization/i
+  );
+});
+
+test('unknown endpoint and malformed JSON return JSON error responses', async () => {
+  const result = await request('GET', '/not-a-route', undefined, aliceToken);
   assert.equal(result.status, 404);
   assert.deepEqual(result.body, { message: 'Requested resource not found' });
 
-  const malformed = await global.fetch(`${baseUrl}/users`, {
+  const malformed = await global.fetch(`${baseUrl}/signup`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{',
@@ -190,11 +413,12 @@ test('unrecognized endpoint and malformed JSON return JSON errors', async () => 
   assert.equal(typeof (await malformed.json()).message, 'string');
 });
 
-test('unexpected database errors produce a generic 500 response', async (t) => {
-  t.mock.method(User, 'find', () =>
-    Promise.reject(new Error('Unexpected database failure'))
-  );
-  const result = await request('GET', '/users');
+test('unexpected database problems return a generic 500 response', async (t) => {
+  t.mock.method(User, 'findById', () => {
+    throw new Error('Unexpected database failure');
+  });
+  // Express handles a synchronous controller failure via the JSON error middleware.
+  const result = await request('GET', '/users/me', undefined, aliceToken);
   assert.equal(result.status, 500);
   assert.deepEqual(result.body, {
     message: 'An error has occurred on the server.',

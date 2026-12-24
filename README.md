@@ -1,82 +1,92 @@
 # WTWR (What to Wear?) — Back End
 
-A REST API for the WTWR weather-based clothing application. This is the Sprint 12 backend: it stores users, clothing items, and likes in MongoDB and provides JSON endpoints for the React frontend.
-
-## Video walkthrough
-
-[Watch the walkthrough on Loom](https://www.loom.com/share/cbe183c958d14bb7a470867a6b3e6801): a short narrated demo of every endpoint, including the 400 and 404 error cases.
+An Express REST API for the WTWR weather-based clothing application. Sprint 13 adds registered accounts, password hashing, JWT authentication, profile editing, and owner-only item deletion to the Sprint 12 MongoDB back end.
 
 ## Technologies
 
-- Node.js and Express 4
-- MongoDB and Mongoose 8
-- Validator for URL validation
-- ESLint with Airbnb Base, Prettier for formatting, and Nodemon for development
+- Node.js, Express 4, MongoDB and Mongoose 8
+- bcrypt for password hashing; JSON Web Token (JWT) for authorization
+- Validator for URL and email validation; CORS for frontend requests
+- ESLint with Airbnb Base, Prettier for formatting, Nodemon and Node's built-in test runner
 
-## Setup
+## Getting started
 
-1. Install Node.js and MongoDB Community 7.0. Start the local MongoDB service.
-2. Install the dependencies with `npm install`.
-3. Run `npm run seed` once to create the temporary development user.
-4. Run `npm run dev` for hot reload or `npm run start` for the regular server.
+1. Install Node.js and MongoDB Community, and start the local MongoDB service.
+2. Run `npm install` to install dependencies. Once the lockfile is current, use `npm ci` for a fresh clone.
+3. Start the server with `npm run dev` (development) or `npm start`.
+4. Create an account using `POST /signup`, then sign in with `POST /signin`. Include the returned token on protected requests as `Authorization: Bearer YOUR_TOKEN`.
+
+The server runs on `http://localhost:3001` by default and uses `mongodb://127.0.0.1:27017/wtwr_db`. You can override these settings using the `PORT` and `MONGO_URI` environment variables. If a previous sprint has existing users without email/password, start Sprint 13 with a separate database rather than deleting that older data:
+
+```sh
+MONGO_URI=mongodb://127.0.0.1:27017/wtwr_sprint13 npm run dev
+```
+
+Set `JWT_SECRET` to a private, strong random secret in production. The development fallback is strictly for local development and course tests; never use it in production. A production deployment must also use HTTPS.
 
 ### Optional local MongoDB runtime on macOS
 
-If Homebrew is blocked by outdated Command Line Tools, MongoDB's official macOS tarball can be used instead. On this development computer, the verified MongoDB 7.0.50 binary is extracted in the ignored `.local-mongodb/` directory. Start it from the repository root with:
+On the original development Mac, MongoDB 7.0.50 is available in the ignored `.local-mongodb/` folder. If a MongoDB server is not already running, start a local instance on the standard port from the project directory:
 
-```bash
+```sh
 mkdir -p .local-mongodb/data
 .local-mongodb/bin/mongod --dbpath .local-mongodb/data --bind_ip 127.0.0.1 --port 27017 --logpath .local-mongodb/mongod.log --fork
 ```
 
-The local database is only accessible from this computer. The binary, logs, and database files must never be committed. This optional directory is not included in a fresh clone; use a regular MongoDB installation instead, or follow the official [macOS tarball instructions](https://www.mongodb.com/docs/v7.0/tutorial/install-mongodb-on-os-x-tarball/).
+The binary, logs, and database files are not included in a fresh clone and must never be committed. For a fresh installation, follow MongoDB's [macOS installation instructions](https://www.mongodb.com/docs/v7.0/tutorial/install-mongodb-on-os-x-tarball/).
 
-The API listens on `http://localhost:3001` by default and connects to `mongodb://127.0.0.1:27017/wtwr_db`. Set the `PORT` environment variable if port 3001 is occupied. Stop the Sprint 11 mock JSON server first if it is still using that port.
+## API endpoints
 
-## Endpoints
+| Method | Path                 | Authentication | Description                                              |
+| ------ | -------------------- | -------------- | -------------------------------------------------------- |
+| POST   | /signup              | Public         | Register with name, avatar, email, and password          |
+| POST   | /signin              | Public         | Sign in with email and password; receive a seven-day JWT |
+| GET    | /items               | Public         | List clothing items                                      |
+| GET    | /users/me            | Bearer token   | Get the current user                                     |
+| PATCH  | /users/me            | Bearer token   | Update name and/or avatar                                |
+| POST   | /items               | Bearer token   | Create an item with name, weather, imageUrl              |
+| DELETE | /items/:itemId       | Bearer token   | Delete an item owned by the current user                 |
+| PUT    | /items/:itemId/likes | Bearer token   | Like an item                                             |
+| DELETE | /items/:itemId/likes | Bearer token   | Unlike an item                                           |
 
-| Method | Path                 | Description            |
-| ------ | -------------------- | ---------------------- |
-| GET    | /users               | List users             |
-| GET    | /users/:userId       | Get a user by ID       |
-| POST   | /users               | Create a user          |
-| GET    | /items               | List clothing items    |
-| POST   | /items               | Create a clothing item |
-| DELETE | /items/:itemId       | Delete a clothing item |
-| PUT    | /items/:itemId/likes | Like an item           |
-| DELETE | /items/:itemId/likes | Unlike an item         |
+### Example signup and signin
 
-Create users with a JSON body containing `name` and `avatar`. Create clothing items with `name`, `weather` (hot, warm, or cold), and `imageUrl`. The server sets the owner's ID, creation time, and initial empty likes array. Repeated likes never create duplicate entries.
+```sh
+curl -X POST http://localhost:3001/signup \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Example User","avatar":"https://example.com/avatar.png","email":"example@example.com","password":"demo-password"}'
 
-The temporary user middleware associates requests with a single development user. This is only the Sprint 12 placeholder for authentication; do not deploy it as a production authentication system. The next sprint will replace it.
+curl -X POST http://localhost:3001/signin \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"example@example.com","password":"demo-password"}'
+```
 
-Validation and malformed ID errors return status 400; missing documents and unknown endpoints return 404; unexpected server errors return 500.
+The password is hashed using bcrypt with ten salt rounds and is never returned in API responses. Duplicate emails return 409. Invalid credentials and invalid or absent authorization return 401. The API determines item ownership from the verified token, not client-supplied IDs. Repeated likes are idempotent, and users cannot delete other users' items (403). Invalid input returns 400, missing documents return 404, and unexpected failures return 500.
+
+## Tests
+
+- `npm run lint` checks the source using ESLint, and `npx prettier --check .` checks formatting.
+- `npm test` validates the Mongoose schemas without a database.
+- `npm run test:integration` uses a running MongoDB instance, creates a uniquely named test database, starts an HTTP server, and tests authentication, profile editing, ownership, validation, likes, CORS, and error responses. Only that test database is removed afterward. Use `TEST_MONGO_URI` to point the tests at an alternative MongoDB server.
+- [Official Sprint 13 Postman test collection](https://www.postman.com/tripleten-tests-team/tripleten-se-projects-tests/collection/u1p6ghb/sprint-13-tests?action=share&creator=23570023)
+- The provided GitHub Actions workflow is preserved, and `sprint.txt` is set to `13`. Run the official checks after publishing the repository.
 
 ## Screenshots
 
-Requests sent to the running API and the JSON it returns.
+Sign up: the password is hashed and never returned.
 
-**Creating a user:** the schema validates the name and avatar URL.
+![POST /signup returns the new user without a password](screenshots/signup.png)
 
-![POST /users creates a user](screenshots/create-user.png)
+Sign in: a JWT that lasts seven days.
 
-**Creating a clothing item:** the server sets the owner from `req.user`, an empty likes list and the creation date.
+![POST /signin returns a token](screenshots/signin.png)
 
-![POST /items creates a clothing item](screenshots/create-item.png)
+Protected routes need a token.
 
-**Liking an item twice:** `$addToSet` keeps the user in the likes list only once.
+![GET /users/me without a token returns 401](screenshots/no-token.png)
 
-![PUT /items/:itemId/likes does not add duplicates](screenshots/likes.png)
+![GET /users/me with a token returns the current user](screenshots/me.png)
 
-**Error handling:** a malformed ID returns 400 with a JSON message instead of crashing.
+Only the owner can delete an item.
 
-![GET /users/not-a-real-id returns 400](screenshots/invalid-id.png)
-
-## Checks
-
-- `npm run lint` checks code style, and `npx prettier --check .` checks formatting.
-- `npm test` runs schema validation tests without connecting to a database.
-- `npm run test:integration` starts an isolated temporary test database and HTTP server, checks every API route, validation, missing/invalid IDs, duplicate likes, and JSON errors, then removes only the test database.
-- TripleTen's official GitHub Actions configuration is preserved. The project also uses the official Sprint 12 Postman test collection.
-
-Keep `sprint.txt` set to `12` for this project.
+![Another user deleting the item gets 403 Forbidden](screenshots/forbidden.png)

@@ -10,6 +10,8 @@ const makeUser = (overrides = {}) =>
   new User({
     name: 'Test User',
     avatar: 'https://example.com/avatar.png',
+    email: 'test@example.com',
+    password: 'hashed-password',
     ...overrides,
   });
 
@@ -22,7 +24,7 @@ const makeItem = (overrides = {}) =>
     ...overrides,
   });
 
-test('a valid user contains its name and avatar', () => {
+test('a valid user contains name, avatar, email and password', () => {
   assert.equal(makeUser().validateSync(), undefined);
 });
 
@@ -57,4 +59,15 @@ test('all three frontend weather types are valid', () => {
   ['hot', 'warm', 'cold'].forEach((weather) => {
     assert.equal(makeItem({ weather }).validateSync(), undefined);
   });
+});
+
+test('email must be unique, valid and present', () => {
+  assert.ok(makeUser({ email: 'not-an-email' }).validateSync().errors.email);
+  assert.ok(makeUser({ email: undefined }).validateSync().errors.email);
+  assert.equal(User.schema.path('email').options.unique, true);
+});
+
+test('password is required and not selected by default', () => {
+  assert.ok(makeUser({ password: undefined }).validateSync().errors.password);
+  assert.equal(User.schema.path('password').options.select, false);
 });

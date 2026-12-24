@@ -1,8 +1,12 @@
 const ClothingItem = require('../models/clothingItem');
-const { BAD_REQUEST, NOT_FOUND, SERVER_ERROR } = require('../utils/errors');
+const {
+  BAD_REQUEST,
+  FORBIDDEN,
+  NOT_FOUND,
+  SERVER_ERROR,
+} = require('../utils/errors');
 
 const handleItemError = (err, res) => {
-  console.error(err);
   if (err.name === 'ValidationError' || err.name === 'CastError') {
     return res
       .status(BAD_REQUEST)
@@ -11,6 +15,7 @@ const handleItemError = (err, res) => {
   if (err.name === 'DocumentNotFoundError') {
     return res.status(NOT_FOUND).send({ message: 'Clothing item not found' });
   }
+  console.error('Clothing item operation failed:', err.name);
   return res
     .status(SERVER_ERROR)
     .send({ message: 'An error has occurred on the server.' });
@@ -36,9 +41,21 @@ const createClothingItem = (req, res) => {
 };
 
 const deleteClothingItem = (req, res) =>
-  ClothingItem.findByIdAndDelete(req.params.itemId)
+  ClothingItem.findById(req.params.itemId)
     .orFail()
-    .then((item) => res.send(item))
+    .then((item) => {
+      if (item.owner.toString() !== req.user._id) {
+        return res
+          .status(FORBIDDEN)
+          .send({ message: 'You may only delete your own clothing items' });
+      }
+      return ClothingItem.findOneAndDelete({
+        _id: item._id,
+        owner: req.user._id,
+      })
+        .orFail()
+        .then((deletedItem) => res.send(deletedItem));
+    })
     .catch((err) => handleItemError(err, res));
 
 const likeItem = (req, res) =>
